@@ -1,82 +1,95 @@
-# e-commerce-application
+# E-commerce microservices
 
-A microservices-based e-commerce platform designed for scalability and flexibility. This application leverages modern Java technologies to handle various aspects of e-commerce, including product management, customer interactions, orders, payments, and notifications.
+[![CI](https://github.com/akorovai/e-commerce-application/actions/workflows/ci.yml/badge.svg)](https://github.com/akorovai/e-commerce-application/actions/workflows/ci.yml)
 
----
+The backend of an online store, split into separate services for customers, products, orders, payments and notifications.
 
-### Technologies Used
+**Stack:** Java 17 · Spring Boot 3 · Spring Cloud (Gateway, Config, Eureka, OpenFeign) · Kafka · PostgreSQL · MongoDB · Flyway · Keycloak · Zipkin · Docker Compose
 
-- **Java 17**
-- **Spring:** Web, Kafka, Validation
-- **Spring Boot:** Mail, Thymeleaf, Maven, Actuator
-- **Spring Cloud:** Config, Eureka, OpenFeign
-- **Spring Data:** JPA, MongoDB
-- **Flyway:** Core, Database (PostgreSQL)
-- **PostgreSQL JDBC Driver**
-- **ModelMapper, Lombok**
-- **Zipkin Reporter (Brave)**
-- **Micrometer Tracing (Brave)**
-- **KeyCloak**
+## Architecture
 
-## Getting Started
+```mermaid
+flowchart LR
+    client([Client]) --> gateway["Gateway<br/>checks the Keycloak JWT"]
+    keycloak[Keycloak] -.-> gateway
 
-1. **Clone the repository:**
+    gateway --> customer[Customer]
+    gateway --> product[Product]
+    gateway --> order[Order]
+    gateway --> payment[Payment]
+
+    order --> customer
+    order --> product
+    order --> payment
+    order -->|order-topic| kafka{{Kafka}}
+    payment -->|payment-topic| kafka
+    kafka --> notification[Notification]
+
+    customer --> mongo[(MongoDB)]
+    notification --> mongo
+    notification --> mail[/MailDev/]
+    product --> pg[(PostgreSQL)]
+    order --> pg
+    payment --> pg
+```
+
+| Service | Port | Storage |
+|---|---|---|
+| `gateway` | 8222 | - |
+| `customer` | 8090 | MongoDB |
+| `product` | 8050 | PostgreSQL, Flyway migrations |
+| `order` | 8070 | PostgreSQL |
+| `payment` | 8060 | PostgreSQL |
+| `notification` | 8040 | MongoDB |
+| `config-server` | 8888 | - |
+| `discovery` | 8761 | - |
+
+### Placing an order
+
+1. The order service checks that the customer exists and takes the products from stock.
+2. It saves the order with its lines and requests the payment.
+3. The order and payment services each publish a message to Kafka.
+4. The notification service stores both messages and sends the emails.
+
+## Quick start
+
+You need JDK 17, Maven and Docker.
+
+1. Clone the repository and set the passwords:
 
     ```bash
     git clone https://github.com/akorovai/e-commerce-application.git
-    ```
-
-2. **Navigate to the repository directory:**
-
-    ```bash
     cd e-commerce-application
+    cp .env.example .env      # then fill it in
     ```
 
-3. **Start Docker containers:**
+2. Start the infrastructure and create the databases:
 
     ```bash
-    docker-compose up -d
+    docker compose up -d
+    set -a; source .env; set +a
+    for db in product order payment; do
+      docker exec ms_pg_sql createdb -U "$POSTGRES_USER" "$db"
+    done
     ```
 
-4. **Navigate to the `services` directory:**
+3. In Keycloak (`http://localhost:9098`), create a realm named `micro-services` and a client for getting tokens. The gateway needs this realm.
+
+4. Start the services. Each one runs in its own terminal, with the variables from `.env` loaded. Start `config-server` first, then `discovery`, then the others in any order:
 
     ```bash
-    cd services
+    set -a; source .env; set +a
+    cd services/config-server
+    mvn spring-boot:run
     ```
 
-5. **Build and run the services in the following order:**
+Requests go through the gateway at `http://localhost:8222` with an `Authorization: Bearer <token>` header.
 
-   - **Navigate to the `config-server` directory:**
+Useful pages: Eureka `http://localhost:8761`, Zipkin `http://localhost:9411`, MailDev `http://localhost:1080`.
 
-       ```bash
-       cd config-server
-       mvn clean install
-       mvn spring-boot:run
-       cd ..
-       ```
+## API
 
-   - **Navigate to the `discovery-service` directory:**
-
-       ```bash
-       cd discovery-service
-       mvn clean install
-       mvn spring-boot:run
-       cd ..
-       ```
-
-   - **Navigate to and build/run the remaining services in any order:**
-
-       ```bash
-       cd [remaining_service_directory]
-       mvn clean install
-       mvn spring-boot:run
-       cd ..
-       ```
----
-
-### Product Service
-
-#### Endpoints
+#### Product Service
 
 1. **Create Product**
     - **Method:** `POST /api/v1/products`
@@ -99,9 +112,7 @@ A microservices-based e-commerce platform designed for scalability and flexibili
 
 ---
 
-### Payment Service
-
-#### Endpoints
+#### Payment Service
 
 1. **Create Payment**
     - **Method:** `POST /api/v1/payments`
@@ -110,9 +121,7 @@ A microservices-based e-commerce platform designed for scalability and flexibili
 
 ---
 
-### Order Service
-
-#### Endpoints
+#### Order Service
 
 1. **Create Order**
     - **Method:** `POST /api/v1/orders`
@@ -130,9 +139,7 @@ A microservices-based e-commerce platform designed for scalability and flexibili
 
 ---
 
-### Customer Service
-
-#### Endpoints
+#### Customer Service
 
 1. **Create Customer**
     - **Method:** `POST /api/v1/customers`
@@ -165,9 +172,9 @@ A microservices-based e-commerce platform designed for scalability and flexibili
 
 ---
 
-### Notification Consumer (Kafka)
+#### Notification Consumer (Kafka)
 
-#### Kafka Listeners
+##### Kafka Listeners
 
 1. **Consume Payment Success Notifications**
     - **Topic:** `payment-topic`
@@ -176,20 +183,3 @@ A microservices-based e-commerce platform designed for scalability and flexibili
 2. **Consume Order Confirmation Notifications**
     - **Topic:** `order-topic`
     - **Action:** Save notification to the database and send an order confirmation email
-
----
-
-### Gateway Service Configuration
-
-- **Security Configuration:** Uses OAuth2 with JWT for authentication, disables CSRF, and permits access to `/eureka/**` without authentication.
-- **Routing Configuration:** Routes requests to various microservices based on path patterns.
-
----
-
-### Spring Profiles and Configurations
-
-- **Profiles:** Active profile is `native` for `config-server`.
-- **Config Server:** Loads configurations from a native location.
-- **Eureka Server:** Runs on port `8761`, used for service discovery.
-- **Spring Cloud Config:** Configurations are overridden by system properties and imported from a config server.
-- **Database and Kafka Configurations:** Define settings for PostgreSQL databases and Kafka integration.
