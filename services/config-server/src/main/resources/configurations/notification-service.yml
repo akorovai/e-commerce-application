@@ -3,8 +3,8 @@ server:
 spring:
   data:
     mongodb:
-      username: akorovai
-      password: pass
+      username: ${MONGO_USER:ecommerce}
+      password: ${MONGO_PASSWORD}
       host: localhost
       port: 27017
       database: notification
@@ -22,8 +22,8 @@ spring:
   mail:
     host: localhost
     port: 1025
-    username: akorovai
-    password: pass
+    username: ${MAIL_USERNAME:maildev}
+    password: ${MAIL_PASSWORD:maildev}
     properties:
       mail:
         smtp:
